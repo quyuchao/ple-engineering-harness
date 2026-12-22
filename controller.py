@@ -1,4 +1,4 @@
-"""V5 per-task control. All file operations occur inside the evaluator's task container."""
+"""V7 per-task control. All file operations occur inside the evaluator's task container."""
 import hashlib
 import inspect
 import json
@@ -10,6 +10,7 @@ import shlex
 from collections import deque
 
 import taskbridge
+from src.requirements import Requirements
 from src.physics import Cases
 from src.solution import EngineeringModel
 from src.task_result import request
@@ -54,18 +55,24 @@ def _task_file(action, target, members, work, source):
         if not folder.is_dir() or folder.is_symlink():
             raise ValueError("Missing staging directory")
         total = 0
+        missing = []
+        for name in members:
+            rel = PurePosixPath(name)
+            item = folder / name
+            if (rel.is_absolute() or ".." in rel.parts or "\\" in name or
+                    not item.resolve().is_relative_to(folder.resolve()) or
+                    item.is_symlink() or not item.is_file() or not item.stat().st_size):
+                missing.append(name)
+                continue
+            total += item.stat().st_size
+            if total > 192*1024**2:
+                raise ValueError("expanded archive too large")
+        if missing:
+            hashes={name:digest(folder/name) for name in members if name not in missing}
+            return dict(incomplete=missing,hashes=hashes)
         with zipfile.ZipFile(candidate, "w", zipfile.ZIP_DEFLATED) as z:
             for name in members:
-                rel = PurePosixPath(name)
-                item = folder / name
-                if (rel.is_absolute() or ".." in rel.parts or "\\" in name or
-                        not item.resolve().is_relative_to(folder.resolve()) or
-                        item.is_symlink() or not item.is_file() or not item.stat().st_size):
-                    raise ValueError("Missing, empty or invalid member: "+name)
-                total += item.stat().st_size
-                if total > 192*1024**2:
-                    raise ValueError("expanded archive too large")
-                z.write(item,name)
+                z.write(folder/name,name)
         source=str(candidate)
     if action in ("inspect","assemble","publish"):
         obj = Path(source)
@@ -85,6 +92,8 @@ def _task_file(action, target, members, work, source):
             for key in ("cases","fields","required"):
                 for item in model.get(key,[]):
                     yield (key,item)
+            for field,bounds in model.get("limits",{}).items():
+                yield ("limits",field,sorted(bounds.items()),model["results"][model["cases"][0]][field]["unit"])
             for name in model.get("examples",{}):
                 yield ("example",name)
             # Return one compact coverage signature per linked file, not one per cell.
@@ -147,10 +156,32 @@ def classify_output(text):
         return "singular"
     if re.search(r"(?i)(?:^|[\s=:\[,])[-+]?(?:nan|inf|infinity)(?=$|[\s\],;])",text):
         return "nonfinite"
-    if re.match(r"(?i)(?:error:|exit code (?!0\b))",text):
+    if re.match(r"(?i)(?:error:|exit[ _]code[ =](?!0\b))",text):
         return "execution"
     return ""
 
+
+class IncompletePackage(ValueError):
+    def __init__(self, missing, hashes):
+        super().__init__("Missing, empty or invalid members: "+", ".join(missing))
+        self.hashes=hashes
+
+def _resume(folder, previous, hashes):
+    import hashlib,shutil
+    from pathlib import Path
+    base=Path(previous)
+    for name,expected in hashes.items():
+        src=base/name
+        dst=folder/name
+        if (src.is_symlink() or not src.is_file() or not src.resolve().is_relative_to(base.resolve())
+                or not dst.resolve().is_relative_to(folder.resolve()) or dst.exists()
+                or dst.is_symlink() or src.stat().st_size>192*1024**2):
+            raise ValueError("invalid draft member "+name)
+        dst.parent.mkdir(exist_ok=True,parents=True)
+        shutil.copyfile(src,dst)
+        with dst.open("rb") as stream:
+            if hashlib.file_digest(stream,"sha256").hexdigest()!=expected:
+                raise ValueError("draft changed, start a fresh generation: "+name)
 
 class Controller:
     def __init__(self, review):
@@ -163,6 +194,9 @@ class Controller:
         self.repair_until=0
         self.events=deque(maxlen=12)
         self.facts={}
+        self.requirements=Requirements(self.session.instruction)
+        self.drafts={}
+        self.register_target=None
         self.streak=0
         self.previous_issue=""
         self.blocked=set()
@@ -174,7 +208,8 @@ class Controller:
         self.published_at=None
         self.notices=[]
         self.restore_failed=False
-        self.next_adopt=.25
+        self.package_gap={}
+        self.next_adopt=.45
         self.refusals=0
         self.request_build=False
         self.needs_audit=False
@@ -196,7 +231,7 @@ class Controller:
         return "; ".join(label+": "+hint for label,pat,hint in groups if re.search(pat,text))
 
     def context(self):
-        state={"phase":self.phase,"quality":{k:v["summary"] for k,v in self.best.items()},
+        state={"register":self.requirements.summary(),"phase":self.phase,"quality":{k:v["summary"] for k,v in self.best.items()},
                "open_findings":self.review.last_issues[:2],"cases_due":self.cases.outstanding(),"targets":self.review.targets,
                "last_events":list(self.events)[-6:],"facts":list(self.facts.values())[-6:],
                "published":list(self.best),"unresolved":sorted(self.review.pending)}
@@ -221,6 +256,13 @@ class Controller:
                     self.repair_until=self.round+3
             else:
                 self.delivery_errors=0
+        if tool=="bash" and not issue:
+            zeros=re.findall(r"(?im)^\s*(?:max\s*\|?u[xyz]\|?|max shear|sum(?: all)? spring f|sumf[xyz])\s*[:=]?\s+0(?:\.0+)?\s*$",str(result))
+            if len(zeros)>=2:
+                self.events.append([self.round,tool,"zero response review",""])
+                return ("[V7 zero response. Verify whether zero is physically expected. Compare source "
+                        "vectors with assembled loads by global component, check DOF indices, support "
+                        "reactions and moments, then test one nonzero load. Never fabricate a response.]")
         if not issue and not str(result).startswith("Rejected:"):
             self.refusals=0
         tag=" ".join(str(args.get("command","")).split())
@@ -234,12 +276,17 @@ class Controller:
             self.previous_issue=""
         self.events.append([self.round,tool,issue or "returned",str(args.get("path",""))[:120]])
         if issue:
+            if re.search(r"(?:AttributeError:|has no attribute|missing .*required positional argument)",str(result)):
+                self.repair_until=max(self.repair_until,self.round+3)
+                return ("[V7 interface failure. Inspect the actual producer and consumer signatures, "
+                        "instance fields and array dimensions. Align both implementations and exercise "
+                        "one real instance before repeating the full run. Do not invent missing fields.]")
             if "not subscriptable" in str(result) or "shape mismatch" in str(result):
                 self.repair_until=self.round+3
-                return ("[V5 solver shape error. Inspect type, shape, case and DOF indices before indexing. "
+                return ("[V7 solver shape error. Inspect type, shape, case and DOF indices before indexing. "
                         "Repair the producer, test the supplied verification example and one case, then "
                         "rerun all cases. Do not broadcast a scalar or fill missing results with zero.]")
-            return "[V5 "+issue+": treat this result as unresolved. Check inputs, use a smaller independent check, or switch methods.]"
+            return "[V7 "+issue+": treat this result as unresolved. Check inputs, use a smaller independent check, or switch methods.]"
         return ""
 
     def choose(self,step,tools):
@@ -248,7 +295,7 @@ class Controller:
         left=self.session.time_left()
         closing=used>=.80 or (left is not None and self.review.start and left<min(600,self.review.start*.20))
         file_task=bool(self.review.targets)
-        force=file_task and not self.ready and (self.request_build or used>=.30 or (used>=.15 and self.streak>=2) or closing)
+        force=file_task and not self.ready and (self.request_build or used>=.72 or (used>=.15 and self.streak>=2) or closing)
         provisional=any(item["blockers"] for item in self.best.values())
         if (provisional and self.ready) or (step<=self.repair_until and used<.97 and file_task):
             self.phase="recover"
@@ -256,15 +303,9 @@ class Controller:
         if force:
             self.phase="deliver"
             self.forced+=1
-            # Make missing prerequisites recoverable, even in the last phase.
-            needs_input = bool(self.review.pending) or self.restore_failed or bool(self.cases.outstanding())
-            if self.delivery_errors>=2 and used<.97:
-                self.delivery_errors=0
-                needs_input=True
-            if needs_input or (self.forced%4==0 and used<.97):
+            if (self.review.pending or self.restore_failed or self.cases.outstanding()
+                    or self.delivery_errors>=2 or self.forced%4==0):
                 self.phase="recover"
-            else:
-                return [t for t in tools if t["function"]["name"]=="build_delivery"]
         elif self.ready and self.needs_audit:
             self.phase="audit"
         elif closing:
@@ -275,15 +316,11 @@ class Controller:
             self.phase="survey"
         else:
             self.phase="baseline"
-        if self.phase=="finalize" and self.best and not self.session.mcp_servers and not self.streak:
-            return [t for t in tools if t["function"]["name"] in
-                    {"engineering_review","build_delivery","verify_engineering","read_file","record_evidence","view_region",
-                     "engineering_skill","physics_case","search_evidence"}]
+            if file_task and used>=.45:
+                self.phase="prepare"
         return list(tools)
 
     def allows(self,tool,args):
-        if self.phase=="deliver" and tool!="build_delivery":
-            return False
         if tool=="bash":
             cmd=" ".join(str(args.get("command","")).split())
             if hashlib.sha256(cmd.encode()).digest() in self.blocked:
@@ -295,8 +332,10 @@ class Controller:
             return ("Reopen the current output, repair or recheck required physics cases using "
                     "physics_case, then run engineering_review. Outstanding "+str(self.cases.outstanding())[:600])
         if self.phase=="deliver":
-            return ("Delivery turn. Only build_delivery is available. Use its Python program to write the "
-                    "actual requested deliverables into OUT. No dummy data. Disclose unresolved assumptions.")
+            gaps=" ".join(self.package_gap.values())[:600]
+            if self.drafts:
+                gaps+=" Existing drafts by target and ID: "+str([(k[0],k[1]) for k in self.drafts][-4:])[:400]
+            return (gaps+" Save the best supported output soon. Use build_delivery or repair missing inputs first.")
         if self.phase=="recover":
             unresolved=[x for record in self.best.values() for x in record["blockers"]]
             if unresolved:
@@ -305,14 +344,16 @@ class Controller:
                         +str(unresolved[:3])[:900])
             return "Repair the last failure in scratch. Test one case before regenerating the whole package."
         if self.phase=="audit":
-            return ("Checkpoint saved, NOT finished. Independently check the on-disk deliverable against "
-                    "the brief, then call engineering_review(files=[]) to re-open all registered files. "
-                    "Correct any discrepancies and consider another candidate only if it adds value.")
+            return "Checkpoint saved. Verify the actual output against the brief before finishing."
         if self.phase=="finalize":
             return "Final reserve. Recheck deliverables and finish. Do not start another design."
         if self.phase=="improve":
             return "Baseline protected. Supply the same check names and objective for a competing candidate."
-        return "Prepare a real first deliverable before 30% of the budget."
+        if self.phase=="prepare":
+            return ("Prepare an honest baseline now. Keep tools available for missing inputs. "
+                    "Use build_delivery with a stable draft ID for incremental ZIP work. "
+                    +self.requirements.summary()+" "+" ".join(self.package_gap.values())[:400])
+        return "Identify required files, sources and all cases. "+self.requirements.summary()
 
     def store(self,target):
         return self.scratch+"/"+hashlib.sha256(target.encode()).hexdigest()[:16]
@@ -324,6 +365,8 @@ class Controller:
                  +"\ntry:\n data=_task_file(*"+repr(args)+")"
                  +"\nexcept Exception as exc:\n data={'error':str(exc)[:1200]}")
         msg=await request(self.session,program,"data",dict)
+        if action=="assemble" and "incomplete" in msg:
+            raise IncompletePackage(msg["incomplete"],msg["hashes"])
         if "error" in msg:
             raise ValueError(str(msg["error"]))
         if action=="restore":
@@ -356,7 +399,7 @@ class Controller:
         if self.review.pending or self.ready:
             return
         for path,names in list(self.review.targets.items()):
-            if path in self.best or (path.lower().endswith(".zip") and not names):
+            if path in self.best or path==self.register_target or (path.lower().endswith(".zip") and not names):
                 continue
             try:
                 await self.build(path,existing=path)
@@ -364,14 +407,18 @@ class Controller:
                 if path.lower().endswith(".zip") and names:
                     try:
                         await self.build(path)
-                    except (taskbridge.TaskError, OSError, ValueError, KeyError):
+                    except (taskbridge.TaskError, OSError, ValueError, KeyError) as exc:
+                        gap=str(exc)[:550]
+                        if self.package_gap.get(path)!=gap:
+                            self.notices.append("Automatic packaging failed: "+gap)
+                        self.package_gap[path]=gap
                         continue
 
     async def before_turn(self, step):
         self.round=step
         used=self.review.fraction(step-1)
         if self.review.targets and not self.ready and used>=self.next_adopt:
-            self.next_adopt=used+.20
+            self.next_adopt=used+.25
             await self.adopt()
 
     def select_target(self,target,members,register=False):
@@ -401,6 +448,8 @@ class Controller:
         """Reject unsupported stop requests without forcing good solutions to burn all their budget."""
         if self.restore_failed:
             warning="The checkpoint could not be restored. Repair or rebuild the affected file."
+        if not warning and self.register_target and self.register_target not in self.best:
+            warning="Build and verify the confirmed register via build_delivery(program=...)."
         if not warning and any(x["blockers"] for x in self.best.values()):
             warning="Incomplete draft. "+self.guidance()
         if not warning and self.cases.outstanding():
@@ -417,7 +466,7 @@ class Controller:
         if self.refusals>=6 or self.review.fraction(self.round)>=1:
             return "UNVERIFIED: "+reason[:1000]
         return ("Finish declined: "+reason[:1200]+" Take a corrective tool action now. "
-                "For missing files call build_delivery with a real generator. Never invent values.")
+                "For missing files use build_delivery or write them directly.")
 
     def acknowledge_audit(self):
         if (self.ready and self.protected_turn is not None and self.round>self.protected_turn
@@ -429,7 +478,7 @@ class Controller:
             self.events.append([self.round,"readback","completed"])
 
     async def build(self, target="", program="", members=None, existing=None, checks=None,
-                    metric="", direction="min", value=None):
+                    metric="", direction="min", value=None, draft=""):
         if not self.review.targets and not target:
             raise ValueError("state the exact requested output path")
         target=self.select_target(target,members)
@@ -449,6 +498,17 @@ class Controller:
         self.attempt+=1
         work=self.store(target)+"/trial-"+str(self.attempt)
         out=work+"/files"
+        if draft and (not program or not target.lower().endswith(".zip") or
+                      not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}",draft)):
+            raise ValueError("draft needs a ZIP program and a short design identifier")
+        rows=self.requirements.rows if self.register_target==target else {}
+        if rows and not program:
+            raise ValueError("regenerate the registered target with build_delivery(program=...) for citation checks")
+        key=(target,draft,tuple(self.review.targets[target]),hashlib.sha256(json.dumps(rows,sort_keys=True).encode()).digest())
+        preload=""
+        if draft and key in self.drafts:
+            prev,hashes=self.drafts[key]
+            preload=inspect.getsource(_resume)+"\n_resume(OUT,"+repr(prev)+","+repr(hashes)+")\n"
         if program:
             if len(program.encode())>80000:
                 raise ValueError("generator too long; reuse a prepared helper")
@@ -464,10 +524,15 @@ class Controller:
                 compile(program,"generator","exec")
             except SyntaxError as exc:
                 raise ValueError(f"generator line {exc.lineno}: {exc.msg}; split large work into helpers") from exc
+            import zlib,base64
+            encoded=base64.b64encode(zlib.compress(json.dumps(rows).encode())).decode()
             script=(inspect.getsource(EngineeringModel)+"\nfrom pathlib import Path\n"
                     "OUT=Path("+repr(out)+")\nOUT.mkdir(parents=True,exist_ok=True)\n"
                     "TARGET=OUT/"+repr(posixpath.basename(target))+"\nMODEL=EngineeringModel()\n"
-                    +program+"\nMODEL.save("+repr(work+"/model.json")+")\n")
+                    +preload+"import json as _json, zlib as _zl, base64 as _b64\n"
+                    "_issued=_json.loads(_zl.decompress(_b64.b64decode("+repr(encoded)+")))\n"
+                    "REGISTER=_json.loads(_json.dumps(_issued))\n"+program+
+                    "\nMODEL.attach(_issued)\nMODEL.save("+repr(work+"/model.json")+")\n")
             left=self.session.time_left()
             cap=180 if left is None else max(1,min(180,int(left*.25)))
             command="python3 -c "+shlex.quote(script)
@@ -483,7 +548,16 @@ class Controller:
         elif target.lower().endswith(".zip"):
             folder=out if program else posixpath.dirname(target)
             # Assemble from actual output files only; never manufacture placeholders.
-            file=await self.file_action("assemble",target,folder,work)
+            try:
+                file=await self.file_action("assemble",target,folder,work)
+            except IncompletePackage as exc:
+                if program:
+                    self.package_gap[target]=str(exc)[:550]
+                if draft and exc.hashes:
+                    self.drafts[key]=(out,exc.hashes)
+                    raise ValueError(str(exc)+f". Draft {draft} saved {list(exc.hashes)[:12]}. "
+                                     "Same design only: reuse draft, regenerate MODEL and missing members.") from exc
+                raise
         elif program:
             file=await self.file_action("inspect",target,out+"/"+posixpath.basename(target),work)
         else:
@@ -502,6 +576,8 @@ class Controller:
         published=await self.file_action("publish",target,saved["path"],work)
         if (published["sha"]!=proposal["sha"] or published["record_hash"]!=file["record_hash"]):
             raise ValueError("delivered file or solver record changed during validation")
+        self.package_gap.pop(target,None)
+        self.drafts={k:v for k,v in self.drafts.items() if k[0]!=target}
         self.best[target]=dict(proposal,backup=saved["path"])
         self.review.contracts[target]={k:published[k] for k in ("sha","record","record_hash")}
         self.review.verified=False
@@ -529,7 +605,7 @@ class Controller:
         if self.review.pending:
             return
         for target, names in list(self.review.targets.items()):
-            if target in self.best or not names or not target.lower().endswith(".zip"):
+            if target in self.best or target==self.register_target or not names or not target.lower().endswith(".zip"):
                 continue
             try:
                 await self.file_action("inspect",target,target)

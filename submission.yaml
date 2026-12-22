@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-name: ple-harness-v5
+name: ple-harness-v7
 model_api: google-cloud/gemini-4-neon
 install: >-
   uv venv --python 3.12 /opt/harness/venv

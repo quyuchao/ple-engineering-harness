@@ -9,6 +9,7 @@ class EngineeringModel:
         self.examples={}
         self.results={}
         self.sources={}
+        self.limits={}
         self.links=[]
         self.zero_notes={}
         self.verification_required=False
@@ -25,6 +26,27 @@ class EngineeringModel:
         if type(x) not in (int,float) or not math.isfinite(x):
             raise ValueError("expected a finite scalar, check shape and units")
         return x
+
+    @staticmethod
+    def line_load(stations, density):
+        """Equivalent nodal vectors for uniform global force/length on a straight line."""
+        import math
+        x = [float(s) for s in stations]
+        q = [float(v) for v in density]
+        if len(x)<2 or len(q) not in (2,3) or not all(map(math.isfinite,x+q)):
+            raise ValueError("need finite stations and a global 2D/3D density")
+        weights = [0.0]*len(x)
+        for i,(a,b) in enumerate(zip(x,x[1:])):
+            if b<=a:
+                raise ValueError("stations must increase along the loaded span")
+            weights[i] += (b-a)/2
+            weights[i+1] += (b-a)/2
+        rows = [tuple(w*v for v in q) for w in weights]
+        for j,v in enumerate(q):
+            total = math.fsum(row[j] for row in rows)
+            if not math.isfinite(total) or not math.isclose(total,v*(x[-1]-x[0]),rel_tol=1e-10):
+                raise ValueError("inconsistent nodal resultant")
+        return rows
 
     def plan(self, cases, fields, requirements=(), *, verify=False):
         """Each planned case must supply every field. Use a separate ID for each load state."""
@@ -107,14 +129,84 @@ class EngineeringModel:
     def explain_zero(self,member,sheet,reason):
         self.zero_notes[self._label(member)+"/"+self._label(sheet)]=self._label(reason)
 
+    def shortlist(self,options,*,direction="min"):
+        """Screen scalar performance envelopes. Units must match the declared limits."""
+        if direction not in ("min","max") or not self.limits or not self.cases:
+            raise ValueError("declare cases, field limits and an objective direction first")
+        if not isinstance(options,dict) or not 1<=len(options)<=10000:
+            raise ValueError("provide a bounded mapping of design IDs")
+        eligible=[]
+        rejected={}
+        for key,option in options.items():
+            self._label(key)
+            try:
+                objective,values=option
+                self._num(objective)
+                if set(values)!=set(self.cases):
+                    raise ValueError("case set mismatch")
+                for case in self.cases:
+                    for field,limit in self.limits.items():
+                        v=self._num(values[case][field])
+                        lo,hi=limit["lower"],limit["upper"]
+                        if (lo is not None and v<lo) or (hi is not None and v>hi):
+                            raise ValueError(f"{case}/{field}={v} violates {limit}")
+            except (ValueError,TypeError,KeyError,IndexError,OverflowError) as exc:
+                rejected[key]=str(exc)[:250]
+                continue
+            eligible.append((objective,key))
+        eligible.sort(key=lambda x:x[0],reverse=direction=="max")
+        return dict(winner=eligible[0][1] if eligible else None,
+                    eligible=[k for _,k in eligible],rejected=rejected)
+
+    def attach(self,rows):
+        for key,row in rows.items():
+            if key not in self.required:
+                self.required.append(key)
+            source={k:self._label(row[k]) for k in ("document","clause","revision")}
+            if key in self.sources and self.sources[key]!=source:
+                raise ValueError("conflicting citation for "+key)
+            self.sources[key]=source
+
+    def limit(self,field,lower=None,upper=None,*,source):
+        if field not in self.fields or field in self.limits or (lower is None and upper is None):
+            raise ValueError("declare one limit interval per planned field")
+        if lower is not None:
+            self._num(lower)
+        if upper is not None:
+            self._num(upper)
+        if lower is not None and upper is not None and lower>upper:
+            raise ValueError("reversed interval")
+        self.limits[field]=dict(lower=lower,upper=upper,source=self._label(source))
+
+    def violations(self):
+        def scalars(value):
+            if isinstance(value,list):
+                for x in value:
+                    yield from scalars(x)
+            else:
+                yield value
+        failures=[]
+        for name,bound in self.limits.items():
+            for case in self.cases:
+                row=self.results[case][name]
+                for v in scalars(row["value"]):
+                    if ((bound["lower"] is not None and v<bound["lower"]) or
+                        (bound["upper"] is not None and v>bound["upper"])):
+                        failures.append(f"{case}/{name}={v} {row['unit']} outside {bound}")
+                        break
+        return failures
+
     def save(self,path):
         import json
         from pathlib import Path
-        if not (self.cases or self.examples or self.zero_notes):
+        if not (self.cases or self.examples or self.zero_notes or self.required):
             return
         missing=[c+"/"+q for c in self.cases for q in self.fields if q not in self.results.get(c,{})]
         if missing:
             raise ValueError("missing solver results "+str(missing[:8]))
+        failures=self.violations()
+        if failures:
+            raise ValueError("hard limits failed: "+str(failures[:6]))
         if self.verification_required and not self.examples or any(not x["passed"] for x in self.examples.values()):
             raise ValueError("verification example not passed")
         if len(self.links)!=len({(x["member"],x["locator"]) for x in self.links}):

@@ -183,8 +183,10 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(review.resolve("output/final.zip"),"/workspace/job/output/final.zip")
 
     async def test_early_delivery_nudge(self):
-        self.assertIn("Repair",await self.review.message(15))
-        self.assertIn("DELIVERY REQUIRED",await self.review.message(31))
+        self.assertEqual("",await self.review.message(15))
+        self.assertEqual("",await self.review.message(31))
+        self.assertIn("Output still missing",await self.review.message(85))
+        self.assertTrue(await self.review.message(87,final=True))
 
     async def test_uncertain_citations_do_not_erase_valid_file(self):
         folder=self.target.parent.parent/"project"

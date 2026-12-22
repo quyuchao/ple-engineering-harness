@@ -612,6 +612,7 @@ class Review:
         self.contracts = {}
         self.last_issues = []
         self.last_warning = None
+        self.last_notice = None
         # Infer only explicit file destinations, never a catalog of dev task paths.
         pattern = r"(?:write|create|save|deliver|submit|export|return)\b[^.\n`]{0,70}`([^`\n]+\.[a-zA-Z0-9]{1,8})`"
         paths = [p for p in re.findall(pattern,session.instruction,re.I)[:12]
@@ -722,9 +723,20 @@ for p, m, c, contract in jobs:
             issues = ["audit failed, verify deliverables manually"]
         if self.pending:
             issues.append("Unresolved discrepancies: " + str(sorted(self.pending)))
-        if not self.targets and not self.verified and (self.session.mcp_servers or len(self.session.instruction) > 600):
+        if not self.targets and not self.verified and (self.session.mcp_servers or
+                re.search(r"(?i)\b(?:save|deliver|write|export|create|submit)\b[^.\n]{0,80}\b(?:archive|workbook|file|attachment|zip|pdf|spreadsheet)\b",self.session.instruction)):
             issues.append("Register required outputs via engineering_review. For app-only or text-only outputs, check task requirements and call with files=[].")
         self.last_issues = issues
+        if not final:
+            if not issues:
+                self.last_notice=None
+                return ""
+            signature=(tuple(str(x) for x in issues),closing)
+            if self.last_notice==signature:
+                return ""
+            if self.targets and all("missing regular file" in str(x) for x in issues) and not closing:
+                return ""
+            self.last_notice=signature
         if final:
             if not issues:
                 return ""
@@ -744,12 +756,9 @@ for p, m, c, contract in jobs:
                 return ("Provisional only. Repair the solver or missing evidence, rebuild all dependent "
                         "files and call engineering_review after saving. "+str(issues)[:1400])
             missing = any("missing regular file" in str(e) for e in issues)
-            if missing and part>=.25:
+            if missing and closing:
                 self.next_check = part + .055
-                return ("DELIVERY REQUIRED NOW. Stop exploration and optimization. Use your next calls "
-                        "to write a complete, honest baseline in the required path, then reopen it. "
-                        "Report any unresolved assumptions. " + str(issues)[:1400])
+                return "Output still missing. Save the best supported version and recheck it. "+str(issues)[:800]
             return ("Repair before finishing. Reopen the actual ZIP, compare row 1 to each issued template, "
                     "check citations against the original files and recompute discrepancies. " + str(issues)[:1400])
-        return ("Stop optimization. Reopen final files and verify every requirement." if closing else
-                "Save a complete baseline now. Check independent calculations and update the ledger.")
+        return ""

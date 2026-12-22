@@ -27,6 +27,16 @@ class Results(unittest.TestCase):
             with self.assertRaises(ValueError):
                 decode(broken,list,'FLAG=')
 
+    def test_line_resultants(self):
+        x=[0,2,5]
+        rows=EngineeringModel.line_load(x,[0,-4])
+        self.assertEqual(rows,[(0,-4),(0,-10),(0,-6)])
+        self.assertEqual(sum(s*r[1] for s,r in zip(x,rows)),-50)
+        self.assertEqual(EngineeringModel.line_load([1,3],[4,2,-1]),[(4,2,-1)]*2)
+        for stations,q in [([0,0],[1,2]),([2,1],[0,0]),([1,2],[float("nan"),1]),([2],[0,1])]:
+            with self.assertRaises(ValueError):
+                EngineeringModel.line_load(stations,q)
+
     def test_solver_shape_and_units(self):
         m=EngineeringModel()
         m.plan(["u","v"],["disp"],verify=True)
@@ -191,7 +201,8 @@ MODEL.bind('peak','force','table.csv','2,2')
         self.assertIn("shape",msg)
         for turn in range(67,70):
             self.assertIn("bash",[t["function"]["name"] for t in c.choose(turn,self.agent.tools)])
-        self.assertEqual([t["function"]["name"] for t in c.choose(70,self.agent.tools)],["build_delivery"])
+        self.assertIn("bash",[t["function"]["name"] for t in c.choose(70,self.agent.tools)])
+        self.assertTrue({"build_delivery","bash"}<={t["function"]["name"] for t in c.choose(90,self.agent.tools)})
 
     def test_missing_declared_case(self):
         m=EngineeringModel()

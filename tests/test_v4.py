@@ -80,15 +80,17 @@ class Flow(unittest.IsolatedAsyncioTestCase):
 
     def test_deadline_tools_and_recovery(self):
         tools=serve.TOOLS+serve.V4_TOOLS
-        for step in (1,18,36):
+        for step in (1,18,36,37,60,87):
             self.assertIn("bash",[t["function"]["name"] for t in self.c.choose(step,tools)])
-        for step in (37,38,39):
-            self.assertEqual(["build_delivery"],[t["function"]["name"] for t in self.c.choose(step,tools)])
-            self.assertFalse(self.c.allows("bash",{}))
-        self.c.choose(40,tools)
+        for step in (88,89,90):
+            enabled=[t["function"]["name"] for t in self.c.choose(step,tools)]
+            self.assertIn("build_delivery",enabled)
+            self.assertIn("bash",enabled)
+            self.assertTrue(self.c.allows("bash",{}))
+        self.c.choose(91,tools)
         self.assertEqual("recover",self.c.phase)
         self.r.tokens=215000
-        self.c.choose(41,tools)
+        self.c.choose(92,tools)
         self.assertEqual("deliver",self.c.phase)
 
     def test_task_scope_and_names(self):
@@ -98,11 +100,35 @@ class Flow(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             self.c.select_target("out/final.zip",["../bad.py"])
 
+    async def test_missing_members_reported_before_packaging(self):
+        self.target.parent.mkdir()
+        path=self.target.as_posix()
+        self.r.targets[path]=["notes.md","data.json"]
+        await self.c.before_turn(55)
+        self.c.choose(55,serve.TOOLS+serve.V4_TOOLS)
+        self.assertIn("notes.md, data.json",self.c.guidance())
+        self.assertFalse(list(self.path.rglob("*.zip")))
+        (self.target.parent/"notes.md").write_text("Calculated values from the worksheet")
+        (self.target.parent/"data.json").write_text('{"value":3}')
+        await self.c.adopt()
+        self.assertTrue(self.c.ready)
+        self.assertFalse(self.c.package_gap)
+
+    def test_solver_diagnostics(self):
+        self.c.round=57
+        msg=self.c.observe("bash",{},"exit_code=1\nAttributeError: 'A' object has no attribute 'b'")
+        self.assertIn("signatures",msg)
+        self.assertEqual(self.c.repair_until,60)
+        self.assertEqual(classify_output("exit_code=2"),"execution")
+        self.assertEqual(classify_output("exit_code=0"),"")
+        self.assertIn("global component",self.c.observe("bash",{},"max shear 0.0\nsumFy 0.0"))
+        self.assertEqual(self.c.observe("bash",{},"max shear 1.0\nsumFy 0.0"),"")
+
     async def test_automatic_packaging(self):
         self.target.parent.mkdir()
         self.r.targets[self.target.as_posix()]=["notes.md","data.json"]
         (self.target.parent/"notes.md").write_text("Computed quantities for request A")
-        await self.c.before_turn(31)
+        await self.c.before_turn(55)
         self.assertFalse(self.target.exists())
         (self.target.parent/"data.json").write_text('{"value":55}')
         await self.c.recover()
@@ -136,28 +162,28 @@ class Flow(unittest.IsolatedAsyncioTestCase):
             await self.c.build(**self.args)
         self.assertFalse(self.target.exists())
 
-    async def test_full_agent_rejects_stale_tool_then_builds(self):
+    async def test_full_agent_can_repair_then_build_late(self):
         a=serve.Agent(self.session)
         a.control.scratch=self.c.scratch
         # Reproduce the local 120-turn profile, independently of submission defaults.
         a.review.steps=120
-        a.step=36
+        a.step=87
         available=[]
-        sequence=[reply("bash",command="continue exploring"),
-                  reply("build_delivery",**self.args),reply(),
-                  reply("engineering_review",files=[]),reply()]
+        (self.path/"input.txt").write_text("supplied measurements")
+        sequence=[reply("read_file",path="input.txt"),
+                  reply("build_delivery",**self.args),reply()]
         async def complete(**kw):
-            available.append([t["function"]["name"] for t in a.tools])
+            available.append([t["function"]["name"] for t in a.visible_tools()])
             return sequence.pop(0)
         a.complete=complete
         self.assertEqual(await a.run(),"done")
-        self.assertEqual(available[:2],[["build_delivery"]]*2)
-        self.assertEqual(a.control.published_at,38)
+        self.assertTrue(all({"bash","build_delivery"}<=set(names) for names in available[:2]))
+        self.assertEqual(a.control.published_at,89)
         self.assertTrue(self.target.exists())
         self.assertIn("bash",available[2])
-        self.assertEqual(len(available),5)
+        self.assertEqual(len(available),3)
         self.assertFalse(a.control.needs_audit)
-        self.assertEqual(a.control.phase,"improve")
+        self.assertEqual(a.control.phase,"audit")
 
     async def test_singular_result_recovery(self):
         for _ in range(2):
@@ -405,7 +431,10 @@ class Flow(unittest.IsolatedAsyncioTestCase):
                 def handle(request):
                     req=json.loads(request.content)
                     self.assertEqual(req["model"],model)
-                    self.assertIn("view_region",[t["function"]["name"] for t in req["tools"]])
+                    names=[t["function"]["name"] for t in req["tools"]]
+                    self.assertIn("skill",names)
+                    self.assertIn("view_region",a.menu.specialists)
+                    self.assertNotIn("view_region",names)
                     syscontent=req["messages"][0]["content"]
                     if model.startswith("claude"):
                         self.assertEqual(syscontent[0]["cache_control"]["type"],"ephemeral")
@@ -417,9 +446,11 @@ class Flow(unittest.IsolatedAsyncioTestCase):
                         return "data: "+json.dumps(dict(id="offline",object="chat.completion.chunk",
                             created=0,model=model,choices=[dict(index=0,delta=delta,finish_reason=finish)],
                             usage=dict(prompt_tokens=200,completion_tokens=100,total_tokens=300)))+"\n\n"
-                    if len(seen)<=2:
-                        name,params=(("build_delivery",self.args) if len(seen)==1 else
-                                     ("engineering_review",dict(files=[])))
+                    if len(seen)<=3:
+                        name,params=[("skill",dict(enable="build_delivery")),
+                                     ("build_delivery",self.args),
+                                     ("engineering_review",dict(files=[]))][len(seen)-1]
+                        self.assertIn(name,names)
                         raw=json.dumps(params)
                         chunks=event(dict(tool_calls=[dict(index=0,id="fn"+str(len(seen)),
                             type="function",function=dict(name=name,arguments=raw[:8]))]))
@@ -435,10 +466,10 @@ class Flow(unittest.IsolatedAsyncioTestCase):
                         http_client=httpx.AsyncClient(transport=httpx.MockTransport(handle))) as sdk:
                     with patch.object(serve,"client",sdk):
                         self.assertEqual(await a.run(),"done")
-                self.assertEqual(seen,[model]*3)
-                self.assertEqual(self.session.usage.await_count,3)
-                self.assertEqual(a.review.tokens,300)
+                self.assertEqual(seen,[model]*4)
+                self.assertEqual(self.session.usage.await_count,4)
+                self.assertEqual(a.review.tokens,400)
                 self.assertFalse(a.control.needs_audit)
-                self.assertEqual(a.control.published_at,1)
+                self.assertEqual(a.control.published_at,2)
                 self.assertTrue(self.target.is_file())
                 self.target.unlink()
