@@ -1,0 +1,45 @@
+{
+  "format": 1,
+  "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
+  "created": "2026-12-28T02:22:39Z",
+  "harness": {
+    "name": "ple-harness-v7",
+    "model_api": "openai-compatible/GLM-5.3-Flash",
+    "tree": "cc8b4b5c08d0a7e9bc4a04f15d625ae7d5f7059209d8ba04fcb0d4687c29f1d9",
+    "files": {
+      ".gitattributes": "100644 6313b56c57848efce05faa7aa7e901ccfc2886ea",
+      ".gitignore": "100644 ab34e5ff104ced0ec05b524693f86c9e7d9fbc0c",
+      "CHANGELOG.md": "100644 579786b00c313a5d04c12e198e8d544ac710a209",
+      "LICENSE": "100644 261eeb9e9f8b2b4b0d119366dda99c6fd7d35c64",
+      "README.md": "100644 244aa371e319c222d24b7344a7ec9ffaeff071ff",
+      "requirements.txt": "100644 13ba6dbe5a230d71da63dd42ee49e86f580056dc",
+      "serve.py": "100644 2ab82ea30bd66b92e97c4e6e95589ccd66270c13",
+      "src/__init__.py": "100644 47f24d99657cee624a4b1d228353367735326be8",
+      "src/assurance.py": "100644 dd4e1065c328923bf5c870894357292186e6422b",
+      "src/evidence.py": "100644 b580790f96709c18ae063b4839cbc04b8fb6a098",
+      "src/inspect_task.py": "100644 2d9b4e4df4e9db002b6dca6d9bb65644912e5711",
+      "submission.yaml": "100644 803c75fdc35bde67df1cb8b4058c9bf28779c82d",
+      "taskbridge.py": "100644 26cc3d6cf8dbcaed859731ce9a6881f4ca8bfe40",
+      "tests/test_handoff.py": "100644 cb2eab45b0c3ed9c047dd830549a2cee9595c477",
+      "tests/test_review.py": "100644 b94ca50825f70206421725833e0cceb475c3367a"
+    },
+    "commit": "abc24cbc20e9fbec85acb01d19f01512b34dc5cd",
+    "dirty": false
+  },
+  "tasks": {
+    "wind-diaphragm-shear": {
+      "run": "ple-v7-handoff-wind-dec28",
+      "trial": "wind-diaphragm-shear__9PDkNDW",
+      "ended": "ok",
+      "reward": 0.271429,
+      "tree": "cc8b4b5c08d0a7e9bc4a04f15d625ae7d5f7059209d8ba04fcb0d4687c29f1d9",
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
+      "files": {
+        "filesystem/final_batch4__structural_task5_wind_diaphragm_shear__blind/output/submission.zip": "cc18fc9d19d42a06164d91d5dd7c4a744b1707bb"
+      },
+      "final_message": "f9250d6661f8d0ac16bb727b82952891de371bd6",
+      "deleted": [],
+      "skipped": []
+    }
+  }
+}
