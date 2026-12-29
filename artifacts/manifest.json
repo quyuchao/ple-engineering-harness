@@ -1,0 +1,48 @@
+{
+  "format": 1,
+  "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
+  "created": "2026-12-29T10:15:08Z",
+  "harness": {
+    "name": "ple-harness-v7",
+    "model_api": "openai-compatible/GLM-5.3-Flash",
+    "tree": "2b0abd61120ffc8396fa808ecd480ea24fbcfc0332d270676c80ac1df37b621d",
+    "files": {
+      ".gitattributes": "100644 6313b56c57848efce05faa7aa7e901ccfc2886ea",
+      ".gitignore": "100644 ab34e5ff104ced0ec05b524693f86c9e7d9fbc0c",
+      "CHANGELOG.md": "100644 7eb3778aa3f2ead001f04d6d0b429e1c01cb5bd2",
+      "LICENSE": "100644 261eeb9e9f8b2b4b0d119366dda99c6fd7d35c64",
+      "README.md": "100644 fb0fdbf907eb6d8d877a02b0b5d81e79694b6f09",
+      "harness.py": "100644 1b6815962cb1c9d829d94003ba113baa6a265c74",
+      "requirements.txt": "100644 13ba6dbe5a230d71da63dd42ee49e86f580056dc",
+      "serve.py": "100644 0fbfbbd73a529146f6b86540465c0c8084f7fd3c",
+      "src/__init__.py": "100644 47f24d99657cee624a4b1d228353367735326be8",
+      "src/assurance.py": "100644 dd4e1065c328923bf5c870894357292186e6422b",
+      "src/evidence.py": "100644 b580790f96709c18ae063b4839cbc04b8fb6a098",
+      "src/inspect_task.py": "100644 2d9b4e4df4e9db002b6dca6d9bb65644912e5711",
+      "src/load_audit.py": "100644 1ff5b4b8ebd7f1130f55e325c78131cbe2f51c6d",
+      "submission.yaml": "100644 803c75fdc35bde67df1cb8b4058c9bf28779c82d",
+      "taskbridge.py": "100644 26cc3d6cf8dbcaed859731ce9a6881f4ca8bfe40",
+      "tests/test_handoff.py": "100644 cb2eab45b0c3ed9c047dd830549a2cee9595c477",
+      "tests/test_load_audit.py": "100644 8ebf3e7d0aa1d33e5e3133e45f5b2a338266ec22",
+      "tests/test_review.py": "100644 b94ca50825f70206421725833e0cceb475c3367a"
+    },
+    "commit": "77a056c2b7580bd9be0659556a2bb7328f99e42e",
+    "dirty": false
+  },
+  "tasks": {
+    "wind-diaphragm-shear": {
+      "run": "ple-v7-wind-load-audit-7603e5d",
+      "trial": "wind-diaphragm-shear__T8sQa3W",
+      "ended": "ok",
+      "reward": 0.146032,
+      "tree": "2b0abd61120ffc8396fa808ecd480ea24fbcfc0332d270676c80ac1df37b621d",
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
+      "files": {
+        "filesystem/final_batch4__structural_task5_wind_diaphragm_shear__blind/output/submission.zip": "386345c5049e054905be2442f2c5af7cce86d1b7"
+      },
+      "final_message": "f703702660b4f6c5805879dd8da4a7a3014c8afa",
+      "deleted": [],
+      "skipped": []
+    }
+  }
+}
