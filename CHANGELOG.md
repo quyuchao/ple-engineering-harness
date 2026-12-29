@@ -1,25 +1,27 @@
-# 变更记录
+# V7 changes
 
-## V7
+## Structural load verification
 
-精简常驻提示和工具，保留任务提供的应用工具。按需展开专业参数，取消交付阶段工具锁定，去重重复提醒，结束前自动回读。
+- Offer a temporary Python helper for structural file tasks. It checks case mappings, local normals, equivalent nodal loads and first moments. Source tables and force units must be supplied by the solver.
+- Add synthetic tests for reversed edges, partial and overlapping loads, sign errors, missing cases, app isolation and cancellation. Offline comparisons do not measure the new solver's score.
 
-## V6
+## Final handoff safeguards
 
-新增条款候选与登记表核对、工况限值筛选和同一方案分轮打包。延后常规交付工具限制，保留早停纠正、回滚与终审核对。
+- Reinspect the actual delivery before returning, separately from the single intermediate review. Limit any repair reminder to one.
+- Prioritize explicit targets, distinguish unreadable archives from skipped checks, and check CRC, table widths, PDFs and office documents.
+- Preserve governing evidence ahead of routine notes. Parse grouped numbers and supported engineering units.
+- Reject failed app writes and unrelated readbacks. Reviewers retain no file or app write capability.
 
-## V5 交付复核修复
+## Read-only advisory pass
 
-- 独立传递工具响应，拒绝截断和重复响应。增加带警告的历史兼容检查。
-- 增加工程结果记录、算例与形状检查、工况覆盖、登记表和跨文件数值核对。
-- 将初稿与完成分开，保护较完整的候选，并在求解器故障后恢复调试工具。
+- Removed post-completion edits. Only the original solver can change deliverables.
+- Check intermediate output files and same-name templates. App actions receive a one-time reminder to confirm the saved object.
+- Carry bounded tool excerpts across summaries. Compare like-named quantities with compatible units and original quotes.
+- Preserve the earlier revision in local Git history. Its offline test results do not establish the performance of this candidate.
 
-## V5 开发候选
-- 物理复算、工况登记、交付后重新核对、工程指南及离线检索。
-- 增加管线检查、截断与重复代码保护、令牌上限和多模型离线接口测试。
+## Autonomous solver and bounded evidence review
 
-## V4 开发候选
-- 新增任务级阶段控制、独立交付工具、跨轮次回读、候选比较与备份恢复。
-- 增加重复异常识别、管道退出状态检查、任务内证据记录和专业数值检查。支持按需读取页图。
-- 区分初稿与完结，修复空交付过早结束、交付后跳过独立回读、待修复检查锁死工具和 MCP 工具重复声明。
-- 使用离线模拟验证控制流。真实任务质量需通过新版本独立实测。
+- Restored the reference solver loop in place of controller-enforced drafts, custom delivery APIs and turn caps.
+- Added task-local engineering checkpoints, candidate protection guidance and one optional, isolated review against unchanged inputs.
+- Added read-only document sampling, arithmetic, a solver veto and one guarded text repair with an on-task backup.
+- Selected Gemini 4 Neon xhigh for the intended competition profile. Previous scores belong to earlier builds.
